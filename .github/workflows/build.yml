@@ -32,4 +32,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SA-Livery-Maker-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: SALiveryMaker/app/build/outputs/apk/debug/*.apk
