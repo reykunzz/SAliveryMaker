@@ -2,7 +2,13 @@
 
 Android landscape livery texture editor. Package: `com.reyxsa.saliverymaker`.
 
-Versi aplikasi: 4.0.0 (versionCode 4). Fase roadmap: V4 DFF/TXD Support.
+Versi aplikasi: 4.1.0 (versionCode 5). Fase roadmap: V4 DFF/TXD Support.
+
+## Perubahan 4.1.0: DFF 3D Viewer
+- Import DFF: membuka model kendaraan asli dan menampilkannya di tab 3D (OpenGL ES 2.0).
+- Texture Folder: pilih folder berisi file gambar (PNG, JPG, BMP, WEBP). Nama file dicocokkan dengan nama texture di DFF tanpa memperhatikan huruf besar/kecil dan ekstensi. Pilih texture yang ingin diterapkan, lalu TERAPKAN.
+- Geser dengan satu jari untuk memutar model, cubit untuk zoom.
+- Texture yang tidak ditemukan di folder tetap ditampilkan dengan warna material.
 
 ## Perubahan V4
 - DFF/TXD support (baca saja):

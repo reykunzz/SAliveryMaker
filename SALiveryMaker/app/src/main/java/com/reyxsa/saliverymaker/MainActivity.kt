@@ -58,6 +58,11 @@ import kotlin.math.*
 import androidx.compose.foundation.verticalScroll
 import com.reyxsa.saliverymaker.formats.DffTxd
 import kotlinx.coroutines.delay
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.documentfile.provider.DocumentFile
+import com.reyxsa.saliverymaker.formats.DffModel
+import com.reyxsa.saliverymaker.formats.DffModelParser
+import com.reyxsa.saliverymaker.viewer.ModelGLView
 
 private val Bg = Color(0xFF101412)
 private val Panel = Color(0xFF19211D)
@@ -76,7 +81,11 @@ data class Decal(
     val rotation: Float = 0f
 )
 
+internal var glViewRef: ModelGLView? = null
+
 class MainActivity : ComponentActivity() {
+    override fun onPause() { super.onPause(); glViewRef?.onPause() }
+    override fun onResume() { super.onResume(); glViewRef?.onResume() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -107,8 +116,14 @@ private fun LiveryApp() {
     var lastDecals by remember { mutableStateOf(decals) }
     var txdList by remember { mutableStateOf<List<DffTxd.TxdTexture>>(emptyList()) }
     var showTxdDialog by remember { mutableStateOf(false) }
-    var dffNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showDffDialog by remember { mutableStateOf(false) }
+    var dffModel by remember { mutableStateOf<DffModel?>(null) }
+    var folderTextures by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    var folderEntries by remember { mutableStateOf<Map<String, Uri>>(emptyMap()) }
+    var folderChecked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showFolderDialog by remember { mutableStateOf(false) }
+    val modelView = remember { ModelGLView(context).also { glViewRef = it } }
+    LaunchedEffect(dffModel) { modelView.setModel(dffModel) }
+    LaunchedEffect(folderTextures) { modelView.setTextures(folderTextures) }
     val saveProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) try {
             val json = JSONObject().apply {
@@ -210,9 +225,29 @@ private fun LiveryApp() {
     val dffLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) try {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Cannot read file")
-            dffNames = DffTxd.parseDffTextureNames(bytes)
-            showDffDialog = true
+            dffModel = DffModelParser.parse(bytes)
+            folderTextures = emptyMap()
+            editorMode = "3D"
+            Toast.makeText(context, "DFF dimuat. Pilih folder texture.", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) { Toast.makeText(context, "DFF gagal dibaca: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
+
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
+        if (treeUri != null) try {
+            val exts = setOf("png", "jpg", "jpeg", "bmp", "webp")
+            val entries = linkedMapOf<String, Uri>()
+            DocumentFile.fromTreeUri(context, treeUri)?.listFiles()?.forEach { f ->
+                val name = f.name ?: return@forEach
+                val dot = name.lastIndexOf('.')
+                if (dot > 0 && name.substring(dot + 1).lowercase() in exts) {
+                    entries.putIfAbsent(name.substring(0, dot).lowercase(), f.uri)
+                }
+            }
+            folderEntries = entries
+            val names = dffModel?.textureNames ?: emptyList()
+            folderChecked = names.map { it.lowercase() }.filter { it in entries }.toSet()
+            showFolderDialog = true
+        } catch (e: Exception) { Toast.makeText(context, "Folder gagal dibaca: ${e.message}", Toast.LENGTH_LONG).show() }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
@@ -243,7 +278,7 @@ private fun LiveryApp() {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Left tool rail
-                Column(Modifier.width(150.dp).fillMaxHeight().background(Panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                Column(Modifier.width(150.dp).fillMaxHeight().background(Panel, RoundedCornerShape(12.dp)).padding(10.dp).verticalScroll(rememberScrollState())) {
                     Text("TOOLS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     ToolButton("Add Text", Icons.Default.TextFields) {
@@ -266,6 +301,7 @@ private fun LiveryApp() {
                     ToolButton("Add Image", Icons.Default.Image) { imagePicker.launch("image/*") }
                     ToolButton("Import TXD", Icons.Default.FileOpen) { txdLauncher.launch(arrayOf("*/*")) }
                     ToolButton("Import DFF", Icons.Default.FileOpen) { dffLauncher.launch(arrayOf("*/*")) }
+                    ToolButton("Texture Folder", Icons.Default.Image) { folderLauncher.launch(null) }
                     ToolButton("Delete", Icons.Default.Delete) {
                         decals = decals.filterNot { it.id == selected }
                         selected = decals.firstOrNull()?.id ?: -1
@@ -280,7 +316,7 @@ private fun LiveryApp() {
                 Column(Modifier.weight(1f).fillMaxHeight().background(Panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("WORKSPACE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        listOf("TEXTURE", "VEHICLE").forEach { mode ->
+                        listOf("TEXTURE", "VEHICLE", "3D").forEach { mode ->
                             Box(
                                 Modifier.padding(start = 5.dp)
                                     .background(if (editorMode == mode) Emerald.copy(alpha = .2f) else Panel2, RoundedCornerShape(6.dp))
@@ -294,7 +330,10 @@ private fun LiveryApp() {
                     }
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B100D), RoundedCornerShape(9.dp)).padding(8.dp)) {
-                        Canvas(Modifier.fillMaxSize().pointerInput(editorMode, selected) {
+                        if (editorMode == "3D") {
+                            AndroidView(factory = { modelView }, modifier = Modifier.fillMaxSize())
+                            if (dffModel == null) Text("Import DFF lewat tombol IMPORT DFF", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.Center))
+                        } else Canvas(Modifier.fillMaxSize().pointerInput(editorMode, selected) {
                             detectDragGestures { change, drag ->
                                 change.consume()
                                 if (editorMode == "VEHICLE") {
@@ -319,6 +358,7 @@ private fun LiveryApp() {
                         }
                         Text(
                             if (editorMode == "TEXTURE") "TEXTURE CANVAS • 1024 × 512 • DRAG LAYERS TO MOVE"
+                            else if (editorMode == "3D") "MODEL 3D • GESER UNTUK PUTAR • CUBIT UNTUK ZOOM"
                             else "CONCEPT PREVIEW • NOT A REAL DFF MODEL",
                             color = Muted, fontSize = 8.sp,
                             modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
@@ -332,7 +372,7 @@ private fun LiveryApp() {
                                 color = Color.White, fontSize = 10.sp,
                                 modifier = Modifier.padding(start = 8.dp)
                             )
-                        } else {
+                        } else if (editorMode == "VEHICLE") {
                             Text("VIEW ANGLE", color = Muted, fontSize = 9.sp)
                             Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -55f..55f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
                             Text("${rotation.toInt()}°", color = Color.White, fontSize = 10.sp)
@@ -385,7 +425,7 @@ private fun LiveryApp() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("SA LIVERY MAKER  •  v4.0.0", color = Muted, fontSize = 8.sp)
+                    Text("SA LIVERY MAKER  •  v4.1.0", color = Muted, fontSize = 8.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -437,17 +477,50 @@ private fun LiveryApp() {
                 confirmButton = { TextButton(onClick = { showTxdDialog = false }) { Text("TUTUP") } }
             )
         }
-        if (showDffDialog) {
+        if (showFolderDialog) {
+            val names = dffModel?.textureNames ?: emptyList()
             AlertDialog(
-                onDismissRequest = { showDffDialog = false },
-                title = { Text("Texture pada DFF") },
+                onDismissRequest = { showFolderDialog = false },
+                title = { Text("Terapkan texture") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        if (dffNames.isEmpty()) Text("Tidak ada nama texture ditemukan.", fontSize = 12.sp)
-                        dffNames.forEach { Text("• $it", fontSize = 12.sp) }
+                        if (names.isEmpty()) Text("Model ini tidak punya nama texture.", fontSize = 12.sp)
+                        names.forEach { name ->
+                            val key = name.lowercase()
+                            val found = key in folderEntries
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 2.dp).clickable(enabled = found) {
+                                    folderChecked = if (key in folderChecked) folderChecked - key else folderChecked + key
+                                },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = key in folderChecked, onCheckedChange = null, enabled = found)
+                                Text(name, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                                Text(if (found) "ada" else "tidak ada", color = if (found) Emerald else Muted, fontSize = 9.sp)
+                            }
+                        }
                     }
                 },
-                confirmButton = { TextButton(onClick = { showDffDialog = false }) { Text("TUTUP") } }
+                confirmButton = {
+                    TextButton(onClick = {
+                        val loaded = mutableMapOf<String, Bitmap>()
+                        for (key in folderChecked) {
+                            val uri = folderEntries[key] ?: continue
+                            try {
+                                loadBitmap(context, uri)?.let { loaded[key] = it }
+                            } catch (e: Exception) { }
+                        }
+                        folderTextures = loaded
+                        showFolderDialog = false
+                        Toast.makeText(context, "${loaded.size} texture diterapkan", Toast.LENGTH_SHORT).show()
+                    }) { Text("TERAPKAN") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { folderChecked = names.map { it.lowercase() }.filter { it in folderEntries }.toSet() }) { Text("PILIH SEMUA") }
+                        TextButton(onClick = { showFolderDialog = false }) { Text("BATAL") }
+                    }
+                }
             )
         }
         if (showTextDialog) {
@@ -465,6 +538,15 @@ private fun LiveryApp() {
             )
         }
     }
+}
+
+private fun loadBitmap(context: android.content.Context, uri: Uri): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
 }
 
 @Composable
