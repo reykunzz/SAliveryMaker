@@ -25,6 +25,7 @@ jobs:
           gradle-version: 8.9
 
       - name: Build APK
+        working-directory: SALiveryMaker
         run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload APK
