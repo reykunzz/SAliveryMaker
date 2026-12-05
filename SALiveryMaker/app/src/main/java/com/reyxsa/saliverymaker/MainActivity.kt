@@ -158,7 +158,7 @@ private fun LiveryApp() {
                                 rotation = (rotation + drag.x * .35f).coerceIn(-55f, 55f)
                             }
                         }) {
-                            drawCarPreview(size.width, size.height, carColor, decals, rotation, selected)
+                            drawCarPreview(size.width, size.height, Color(carColor), decals, rotation, selected)
                         }
                         Text("CONCEPT PREVIEW • NOT A REAL DFF MODEL", color = Muted, fontSize = 8.sp, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
                     }
@@ -249,7 +249,7 @@ private fun ColorGrid(colors: List<Long>, selected: Long, onPick: (Long) -> Unit
     }
 }
 
-private fun drawCarPreview(w: Float, h: Float, body: Color, decals: List<Decal>, angle: Float, selected: Int) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCarPreview(w: Float, h: Float, body: Color, decals: List<Decal>, angle: Float, selected: Int) {
     val cx = w / 2f
     val cy = h * .58f
     val perspective = cos(Math.toRadians(angle.toDouble())).toFloat().coerceAtLeast(.55f)
