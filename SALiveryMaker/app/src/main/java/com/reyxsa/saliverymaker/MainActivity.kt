@@ -55,6 +55,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.*
+import androidx.compose.foundation.verticalScroll
+import com.reyxsa.saliverymaker.formats.DffTxd
+import kotlinx.coroutines.delay
 
 private val Bg = Color(0xFF101412)
 private val Panel = Color(0xFF19211D)
@@ -99,11 +102,18 @@ private fun LiveryApp() {
     var showNameDialog by remember { mutableStateOf(false) }
     var showTextDialog by remember { mutableStateOf(false) }
     var editedText by remember { mutableStateOf("") }
+    val undoStack = remember { mutableStateListOf<List<Decal>>() }
+    val redoStack = remember { mutableStateListOf<List<Decal>>() }
+    var lastDecals by remember { mutableStateOf(decals) }
+    var txdList by remember { mutableStateOf<List<DffTxd.TxdTexture>>(emptyList()) }
+    var showTxdDialog by remember { mutableStateOf(false) }
+    var dffNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showDffDialog by remember { mutableStateOf(false) }
     val saveProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) try {
             val json = JSONObject().apply {
                 put("format", "SALiveryMakerProject")
-                put("version", 3)
+                put("version", 4)
                 put("name", projectName)
                 put("carColor", carColor.toString())
                 put("decals", JSONArray().apply {
@@ -143,8 +153,9 @@ private fun LiveryApp() {
                 }
                 loaded.add(Decal(id, o.getString("label"), o.getString("kind"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("scale").toFloat(), o.getString("color").toLong(), o.optDouble("rotation", 0.0).toFloat()))
             }
-            importedImages.values.forEach { if (!it.isRecycled) it.recycle() }
             importedImages = loadedImages
+            undoStack.clear(); redoStack.clear()
+            lastDecals = loaded
             decals = loaded
             selected = loaded.firstOrNull()?.id ?: -1
             nextId = (loaded.maxOfOrNull { it.id } ?: 0) + 1
@@ -153,20 +164,16 @@ private fun LiveryApp() {
             Toast.makeText(context, "Project loaded", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) { Toast.makeText(context, "Load failed: ${e.message}", Toast.LENGTH_LONG).show() }
     }
-    val undoStack = remember { mutableStateListOf<List<Decal>>() }
-    val redoStack = remember { mutableStateListOf<List<Decal>>() }
-    var lastDecals by remember { mutableStateOf<List<Decal>?>(null) }
-    var applyingHistory by remember { mutableStateOf(false) }
     LaunchedEffect(decals) {
+        // Wait until the edit settles (drag/slider finished) so one gesture = one undo step.
+        delay(350)
         val previous = lastDecals
-        if (applyingHistory) {
-            applyingHistory = false
-        } else if (previous != null && previous != decals) {
+        if (previous != decals) {
             undoStack.add(previous)
             if (undoStack.size > 30) undoStack.removeAt(0)
             redoStack.clear()
+            lastDecals = decals
         }
-        lastDecals = decals
     }
     val colors = listOf(0xFFFFFFFF, 0xFF00C783, 0xFFFFC247, 0xFFFF5555, 0xFF49A7FF, 0xFF171B19, 0xFFB78CFF)
 
@@ -191,6 +198,23 @@ private fun LiveryApp() {
         }
     }
 
+    val txdLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Cannot read file")
+            val list = DffTxd.parseTxd(bytes)
+            if (list.isEmpty()) error("Tidak ada texture di file")
+            txdList = list
+            showTxdDialog = true
+        } catch (e: Exception) { Toast.makeText(context, "TXD gagal dibaca: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
+    val dffLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Cannot read file")
+            dffNames = DffTxd.parseDffTextureNames(bytes)
+            showDffDialog = true
+        } catch (e: Exception) { Toast.makeText(context, "DFF gagal dibaca: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Emerald, background = Bg, surface = Panel, onPrimary = Bg,
         onBackground = Color.White, onSurface = Color.White
@@ -206,9 +230,9 @@ private fun LiveryApp() {
                 Spacer(Modifier.width(4.dp))
                 OutlinedButton(onClick = { loadProjectLauncher.launch(arrayOf("application/json", "text/json", "*/*")) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text("LOAD", fontSize = 9.sp) }
                 Spacer(Modifier.width(4.dp))
-                OutlinedButton(onClick = { if (undoStack.isNotEmpty()) { redoStack.add(decals); applyingHistory = true; decals = undoStack.removeAt(undoStack.lastIndex) } }, enabled = undoStack.isNotEmpty(), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { Text("UNDO", fontSize = 9.sp) }
+                OutlinedButton(onClick = { if (undoStack.isNotEmpty()) { redoStack.add(decals); val prev = undoStack.removeAt(undoStack.lastIndex); lastDecals = prev; decals = prev } }, enabled = undoStack.isNotEmpty(), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { Text("UNDO", fontSize = 9.sp) }
                 Spacer(Modifier.width(4.dp))
-                OutlinedButton(onClick = { if (redoStack.isNotEmpty()) { undoStack.add(decals); applyingHistory = true; decals = redoStack.removeAt(redoStack.lastIndex) } }, enabled = redoStack.isNotEmpty(), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { Text("REDO", fontSize = 9.sp) }
+                OutlinedButton(onClick = { if (redoStack.isNotEmpty()) { undoStack.add(decals); val next = redoStack.removeAt(redoStack.lastIndex); lastDecals = next; decals = next } }, enabled = redoStack.isNotEmpty(), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { Text("REDO", fontSize = 9.sp) }
                 Spacer(Modifier.width(4.dp))
                 OutlinedButton(onClick = { showNameDialog = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text("RENAME", fontSize = 9.sp) }
                 Spacer(Modifier.width(8.dp))
@@ -240,10 +264,10 @@ private fun LiveryApp() {
                         selected = nextId; nextId++
                     }
                     ToolButton("Add Image", Icons.Default.Image) { imagePicker.launch("image/*") }
+                    ToolButton("Import TXD", Icons.Default.FileOpen) { txdLauncher.launch(arrayOf("*/*")) }
+                    ToolButton("Import DFF", Icons.Default.FileOpen) { dffLauncher.launch(arrayOf("*/*")) }
                     ToolButton("Delete", Icons.Default.Delete) {
                         decals = decals.filterNot { it.id == selected }
-                        importedImages[selected]?.recycle()
-                        importedImages = importedImages - selected
                         selected = decals.firstOrNull()?.id ?: -1
                     }
                     Spacer(Modifier.weight(1f))
@@ -279,7 +303,7 @@ private fun LiveryApp() {
                                     val dx = drag.x / size.width.coerceAtLeast(1).toFloat()
                                     val dy = drag.y / size.height.coerceAtLeast(1).toFloat()
                                     decals = decals.map { d ->
-                                        if (d.id == selected) d.copy(
+                                        if (d.id == selected && d.kind != "base") d.copy(
                                             x = (d.x + dx).coerceIn(0f, 1f),
                                             y = (d.y + dy).coerceIn(0f, 1f)
                                         ) else d
@@ -361,7 +385,7 @@ private fun LiveryApp() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("SA LIVERY MAKER  •  v3.0.0", color = Muted, fontSize = 8.sp)
+                    Text("SA LIVERY MAKER  •  v4.0.0", color = Muted, fontSize = 8.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -375,6 +399,55 @@ private fun LiveryApp() {
                 text = { OutlinedTextField(value = projectName, onValueChange = { projectName = it }, singleLine = true) },
                 confirmButton = { TextButton(onClick = { showNameDialog = false }) { Text("OK") } },
                 dismissButton = { TextButton(onClick = { showNameDialog = false }) { Text("CANCEL") } }
+            )
+        }
+        if (showTxdDialog) {
+            AlertDialog(
+                onDismissRequest = { showTxdDialog = false },
+                title = { Text("Pilih texture TXD") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("Texture dijadikan layer dasar (base). Texture yang belum didukung dinonaktifkan.", color = Muted, fontSize = 10.sp)
+                        Spacer(Modifier.height(6.dp))
+                        txdList.forEach { tex ->
+                            OutlinedButton(
+                                enabled = tex.supported,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                onClick = {
+                                    try {
+                                        val pixels = DffTxd.toPixels(tex)
+                                        val bmp = Bitmap.createBitmap(pixels, tex.width, tex.height, Bitmap.Config.ARGB_8888)
+                                        val id = nextId
+                                        importedImages = importedImages + (id to bmp)
+                                        decals = listOf(Decal(id, tex.name, "base", .5f, .5f, 1f, 0xFFFFFFFF)) + decals
+                                        selected = id
+                                        nextId++
+                                        editorMode = "TEXTURE"
+                                        showTxdDialog = false
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Gagal decode: ${e.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            ) {
+                                Text("${tex.name}  ${tex.width}x${tex.height}  ${tex.format}", fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showTxdDialog = false }) { Text("TUTUP") } }
+            )
+        }
+        if (showDffDialog) {
+            AlertDialog(
+                onDismissRequest = { showDffDialog = false },
+                title = { Text("Texture pada DFF") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (dffNames.isEmpty()) Text("Tidak ada nama texture ditemukan.", fontSize = 12.sp)
+                        dffNames.forEach { Text("• $it", fontSize = 12.sp) }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showDffDialog = false }) { Text("TUTUP") } }
             )
         }
         if (showTextDialog) {
@@ -453,7 +526,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCarPreview(w: F
         drawCircle(Color(0xFF1C2721), carH*.045f, Offset(x, cy+carH*.19f))
     }
     // decal graphics mapped onto visible side
-    decals.forEach { d ->
+    decals.filter { it.kind != "base" }.forEach { d ->
         val x = cx + (d.x-.5f)*carW*.70f
         val y = cy + (d.y-.55f)*carH*.65f
         val c = Color(d.color)
@@ -496,6 +569,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTextureCanvas(
         val paintColor = Color(decal.color)
         rotate(decal.rotation, pivot = Offset(x, y)) {
             when (decal.kind) {
+                "base" -> images[decal.id]?.let { bmp ->
+                    if (!bmp.isRecycled) drawContext.canvas.nativeCanvas.drawBitmap(
+                        bmp, null, RectF(0f, 0f, size.width, size.height),
+                        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    )
+                }
                 "stripe" -> drawLine(
                     paintColor,
                     Offset(0f, y),
@@ -558,6 +637,9 @@ private fun exportTexture(
                 (decal.color and 0xFF).toInt()
             )
             when (decal.kind) {
+                "base" -> images[decal.id]?.let { base ->
+                    if (!base.isRecycled) canvas.drawBitmap(base, null, RectF(0f, 0f, 1024f, 512f), paint)
+                }
                 "stripe" -> {
                     paint.strokeWidth = 13f * decal.scale
                     canvas.drawLine(0f, y, 1024f, y, paint)

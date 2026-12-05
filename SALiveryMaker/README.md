@@ -1,16 +1,25 @@
-# SA Livery Maker V3
+# SA Livery Maker V4
 
 Android landscape livery texture editor. Package: `com.reyxsa.saliverymaker`.
 
-## V3 updates
-- Version 3.0.0 / versionCode 3.
-- New no-text automotive app icon from the user-selected artwork, plus matching launch splash background.
-- Save and load editable `.salivery.json` projects using Android document picker. Imported image layers are embedded as PNG Base64 data in the project file.
-- Undo / Redo history for layer changes (up to 30 snapshots).
-- Existing V2 features retained: 1024x512 transparent PNG export, text/stripe/image layers, layer selection, size/rotation controls, vehicle concept preview, and image import.
+Versi aplikasi: 4.0.0 (versionCode 4). Fase roadmap: V4 DFF/TXD Support.
+
+## Perubahan V4
+- DFF/TXD support (baca saja):
+  - Import TXD: menampilkan daftar texture dalam file `.txd`, lalu memilih satu texture sebagai layer dasar (base) di Texture Canvas.
+  - Import DFF: menampilkan daftar nama texture yang dirujuk material dalam file `.dff`.
+  - Decode texture: DXT1, DXT3, DXT5, A8R8G8B8/X8R8G8B8, dan R8G8B8.
+- Perbaikan undo/redo: satu gerakan drag atau geseran slider kini dihitung sebagai satu langkah undo, bukan per frame.
+- Perbaikan Delete: menghapus layer gambar sekarang bisa dibatalkan dengan Undo (gambar tidak lagi di-recycle).
+- Load Project: mengosongkan riwayat Undo/Redo agar tidak membawa state proyek sebelumnya.
+- Format project `.salivery.json` versi 4 (file versi 3 tetap bisa dibuka).
+
+## Batasan
+- DFF/TXD hanya bisa dibaca. Menulis/ekspor TXD dan DFF termasuk roadmap V4 GTA SA Export berikutnya.
+- Format texture mobile (ETC/PVRTC/ATC) dan texture berbasis palette belum didukung dan ditandai tidak aktif.
+- Layer base dipetakan penuh ke kanvas 1024 × 512, jadi texture ukuran lain akan diregang.
+- Vehicle preview tetap konsep vektor, bukan renderer DFF asli.
+- Export tetap PNG 1024 × 512.
 
 ## Build
-Run `gradle :app:assembleDebug` from this directory. GitHub Actions workflow is in the repository root `.github/workflows/build.yml`.
-
-## Limitations
-The vehicle preview is a conceptual vector preview, not a real GTA SA DFF/UV renderer. Export is a generic 1024x512 PNG texture; TXD/DFF import/export is not included.
+Jalankan `gradle :app:assembleDebug` dari folder `SALiveryMaker/`. Workflow GitHub Actions ada di `.github/workflows/build.yml` pada root repo dan menghasilkan artifact `SA-Livery-Maker-V4-debug`.
