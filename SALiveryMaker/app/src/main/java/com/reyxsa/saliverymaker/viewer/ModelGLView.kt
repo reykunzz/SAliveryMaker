@@ -41,6 +41,11 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
         onResume()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestRender()
+    }
+
     fun setModel(model: DffModel?) {
         renderer.setModel(model)
         requestRender()
@@ -82,6 +87,7 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
         @Volatile private var modelDirty = false
         @Volatile private var pendingTextures: Map<String, Bitmap>? = null
         @Volatile private var texturesDirty = false
+        @Volatile private var lastTextures: Map<String, Bitmap> = emptyMap()
 
         private var program = 0
         private var aPos = 0
@@ -104,7 +110,7 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
         private val mvp = FloatArray(16)
 
         fun setModel(m: DffModel?) { pendingModel = m; modelDirty = true }
-        fun setTextures(t: Map<String, Bitmap>) { pendingTextures = t; texturesDirty = true }
+        fun setTextures(t: Map<String, Bitmap>) { lastTextures = t; pendingTextures = t; texturesDirty = true }
         fun rotateBy(dx: Float, dy: Float) {
             yaw += dx
             pitch = (pitch + dy).coerceIn(-89f, 89f)
@@ -125,6 +131,15 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
             uColor = GLES20.glGetUniformLocation(program, "uColor")
             // Models are drawn with both sides visible, since DFF winding is not consistent.
             GLES20.glDisable(GLES20.GL_CULL_FACE)
+
+            // A new GL context (after the view was detached, e.g. switching to DESAIN) makes old
+            // buffer and texture names invalid. Forget them and rebuild from the kept model and textures.
+            gpuGroups = emptyList()
+            texIds.clear()
+            uploadedRefs.clear()
+            currentModel?.let { pendingModel = it; modelDirty = true }
+            pendingTextures = lastTextures
+            texturesDirty = true
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -215,11 +230,18 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         }
 
+        private val uploadedRefs = HashMap<String, Bitmap>()
+
         private fun uploadTextures(textures: Map<String, Bitmap>) {
-            for (id in texIds.values) GLES20.glDeleteTextures(1, intArrayOf(id), 0)
-            texIds.clear()
+            // Drop textures that were removed or replaced by a new bitmap instance.
+            for (key in texIds.keys.toList()) {
+                if (textures[key] !== uploadedRefs[key]) {
+                    texIds.remove(key)?.let { GLES20.glDeleteTextures(1, intArrayOf(it), 0) }
+                    uploadedRefs.remove(key)
+                }
+            }
             for ((key, bmp) in textures) {
-                if (bmp.isRecycled) continue
+                if (bmp.isRecycled || texIds.containsKey(key)) continue
                 val ids = IntArray(1)
                 GLES20.glGenTextures(1, ids, 0)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
@@ -229,6 +251,7 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
                 GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
                 texIds[key] = ids[0]
+                uploadedRefs[key] = bmp
             }
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         }

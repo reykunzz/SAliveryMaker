@@ -122,10 +122,18 @@ private fun LiveryApp() {
     var folderEntries by remember { mutableStateOf<Map<String, Uri>>(emptyMap()) }
     var folderChecked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showFolderDialog by remember { mutableStateOf(false) }
+    var sourceTextures by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    var editTarget by remember { mutableStateOf<String?>(null) }
+    var showEditDialog by remember { mutableStateOf(false) }
     val modelView = remember { ModelGLView(context).also { glViewRef = it } }
     BackHandler(enabled = editorMode == "3D") { editorMode = "TEXTURE" }
     LaunchedEffect(dffModel) { modelView.setModel(dffModel) }
     LaunchedEffect(folderTextures) { modelView.setTextures(folderTextures) }
+    LaunchedEffect(decals, editTarget) {
+        val target = editTarget ?: return@LaunchedEffect
+        delay(250)
+        folderTextures = folderTextures + (target to renderTexture(decals, importedImages))
+    }
     val saveProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) try {
             val json = JSONObject().apply {
@@ -273,7 +281,11 @@ private fun LiveryApp() {
                 Spacer(Modifier.width(4.dp))
                 OutlinedButton(onClick = { showNameDialog = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text("RENAME", fontSize = 9.sp) }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = { exportTexture(context, projectName, decals, importedImages) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                Button(onClick = {
+                    val target = editTarget
+                    if (target != null) exportEditedTexture(context, target, decals, importedImages, sourceTextures[target])
+                    else exportTexture(context, projectName, decals, importedImages)
+                }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                     Icon(Icons.Default.Save, null, Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("EXPORT PNG", fontSize = 10.sp)
                 }
             }
@@ -304,6 +316,13 @@ private fun LiveryApp() {
                     ToolButton("Import TXD", Icons.Default.FileOpen) { txdLauncher.launch(arrayOf("*/*")) }
                     ToolButton("Import DFF", Icons.Default.FileOpen) { dffLauncher.launch(arrayOf("*/*")) }
                     ToolButton("Texture Folder", Icons.Default.Image) { folderLauncher.launch(null) }
+                    ToolButton("Edit Texture", Icons.Default.Image) {
+                        if (sourceTextures.isEmpty()) {
+                            Toast.makeText(context, "Pilih Texture Folder dulu", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showEditDialog = true
+                        }
+                    }
                     ToolButton("Delete", Icons.Default.Delete) {
                         decals = decals.filterNot { it.id == selected }
                         selected = decals.firstOrNull()?.id ?: -1
@@ -432,7 +451,7 @@ private fun LiveryApp() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("SA LIVERY MAKER  •  v4.1.0", color = Muted, fontSize = 8.sp)
+                    Text("SA LIVERY MAKER  •  v4.2.1", color = Muted, fontSize = 8.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -517,7 +536,9 @@ private fun LiveryApp() {
                                 loadBitmap(context, uri)?.let { loaded[key] = it }
                             } catch (e: Exception) { }
                         }
+                        sourceTextures = loaded
                         folderTextures = loaded
+                        editTarget = null
                         showFolderDialog = false
                         Toast.makeText(context, "${loaded.size} texture diterapkan", Toast.LENGTH_SHORT).show()
                     }) { Text("TERAPKAN") }
@@ -528,6 +549,37 @@ private fun LiveryApp() {
                         TextButton(onClick = { showFolderDialog = false }) { Text("BATAL") }
                     }
                 }
+            )
+        }
+        if (showEditDialog) {
+            AlertDialog(
+                onDismissRequest = { showEditDialog = false },
+                title = { Text("Pilih texture untuk diedit") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("Texture dibuka sebagai layer dasar. Perubahan langsung terlihat di tab 3D.", color = Muted, fontSize = 10.sp)
+                        Spacer(Modifier.height(6.dp))
+                        sourceTextures.keys.sorted().forEach { key ->
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                onClick = {
+                                    val src = sourceTextures[key]
+                                    if (src != null) {
+                                        val id = nextId
+                                        importedImages = importedImages + (id to src)
+                                        decals = listOf(Decal(id, key.uppercase(), "base", .5f, .5f, 1f, 0xFFFFFFFF)) + decals.filterNot { it.kind == "base" }
+                                        selected = id
+                                        nextId++
+                                        editTarget = key
+                                        editorMode = "TEXTURE"
+                                        showEditDialog = false
+                                    }
+                                }
+                            ) { Text(key, fontSize = 11.sp, maxLines = 1) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showEditDialog = false }) { Text("TUTUP") } }
             )
         }
         if (showTextDialog) {
@@ -544,6 +596,87 @@ private fun LiveryApp() {
                 dismissButton = { TextButton(onClick = { showTextDialog = false }) { Text("CANCEL") } }
             )
         }
+    }
+}
+
+private fun renderTexture(decals: List<Decal>, images: Map<Int, Bitmap>): Bitmap {
+    val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+    val canvas = NativeCanvas(bitmap)
+    canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    decals.forEach { decal ->
+        val x = decal.x * 1024f
+        val y = decal.y * 512f
+        canvas.save()
+        canvas.rotate(decal.rotation, x, y)
+        paint.color = android.graphics.Color.argb(
+            ((decal.color ushr 24) and 0xFF).toInt(),
+            ((decal.color ushr 16) and 0xFF).toInt(),
+            ((decal.color ushr 8) and 0xFF).toInt(),
+            (decal.color and 0xFF).toInt()
+        )
+        when (decal.kind) {
+            "base" -> {
+                val base = images[decal.id]
+                if (base != null && !base.isRecycled) canvas.drawBitmap(base, null, RectF(0f, 0f, 1024f, 512f), paint)
+            }
+            "stripe" -> {
+                paint.strokeWidth = 13f * decal.scale
+                canvas.drawLine(0f, y, 1024f, y, paint)
+            }
+            "text" -> {
+                paint.textSize = 62f * decal.scale
+                paint.typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText(decal.label, x, y, paint)
+            }
+            "image" -> {
+                val imported = images[decal.id]
+                if (imported != null && !imported.isRecycled) {
+                    val targetW = 230f * decal.scale
+                    val targetH = targetW * imported.height.toFloat() / imported.width.coerceAtLeast(1)
+                    val dst = RectF(x - targetW / 2f, y - targetH / 2f, x + targetW / 2f, y + targetH / 2f)
+                    canvas.drawBitmap(imported, null, dst, paint)
+                }
+            }
+        }
+        canvas.restore()
+    }
+    return bitmap
+}
+
+private fun saveBitmapPng(context: android.content.Context, fileName: String, bitmap: Bitmap): Boolean {
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/SALiveryMaker")
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+    resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    return true
+}
+
+private fun exportEditedTexture(
+    context: android.content.Context,
+    target: String,
+    decals: List<Decal>,
+    images: Map<Int, Bitmap>,
+    source: Bitmap?
+) {
+    try {
+        val rendered = renderTexture(decals, images)
+        val out = if (source != null && (source.width != rendered.width || source.height != rendered.height)) {
+            Bitmap.createScaledBitmap(rendered, source.width, source.height, true)
+        } else rendered
+        val ok = saveBitmapPng(context, "$target.png", out)
+        Toast.makeText(
+            context,
+            if (ok) "Disimpan: $target.png (Pictures/SALiveryMaker)" else "Export gagal",
+            Toast.LENGTH_LONG
+        ).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_LONG).show()
     }
 }
 
