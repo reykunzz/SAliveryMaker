@@ -1,0 +1,6 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="#07130F" />
+    <item android:gravity="center">
+        <bitmap android:src="@drawable/salivery_logo" android:gravity="center" android:filter="true" />
+    </item>
+</layer-list>

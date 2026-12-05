@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.Base64
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -98,6 +99,75 @@ private fun LiveryApp() {
     var showNameDialog by remember { mutableStateOf(false) }
     var showTextDialog by remember { mutableStateOf(false) }
     var editedText by remember { mutableStateOf("") }
+    val saveProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) try {
+            val json = JSONObject().apply {
+                put("format", "SALiveryMakerProject")
+                put("version", 3)
+                put("name", projectName)
+                put("carColor", carColor.toString())
+                put("decals", JSONArray().apply {
+                    decals.forEach { d ->
+                        put(JSONObject().apply {
+                            put("id", d.id); put("label", d.label); put("kind", d.kind)
+                            put("x", d.x.toDouble()); put("y", d.y.toDouble()); put("scale", d.scale.toDouble())
+                            put("color", d.color.toString()); put("rotation", d.rotation.toDouble())
+                            val bmp = importedImages[d.id]
+                            if (bmp != null && !bmp.isRecycled) {
+                                val bytes = java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+                                put("image", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                            }
+                        })
+                    }
+                })
+            }
+            context.contentResolver.openOutputStream(uri)?.use { it.write(json.toString(2).toByteArray()) }
+            Toast.makeText(context, "Project saved", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
+    val loadProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try {
+            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
+            val json = JSONObject(raw)
+            require(json.optString("format") == "SALiveryMakerProject") { "Invalid project file" }
+            val loadedImages = mutableMapOf<Int, Bitmap>()
+            val loaded = mutableListOf<Decal>()
+            val array = json.getJSONArray("decals")
+            for (i in 0 until array.length()) {
+                val o = array.getJSONObject(i)
+                val id = o.getInt("id")
+                val imageData = o.optString("image", "")
+                if (imageData.isNotEmpty()) {
+                    val bytes = Base64.decode(imageData, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { loadedImages[id] = it }
+                }
+                loaded.add(Decal(id, o.getString("label"), o.getString("kind"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("scale").toFloat(), o.getString("color").toLong(), o.optDouble("rotation", 0.0).toFloat()))
+            }
+            importedImages.values.forEach { if (!it.isRecycled) it.recycle() }
+            importedImages = loadedImages
+            decals = loaded
+            selected = loaded.firstOrNull()?.id ?: -1
+            nextId = (loaded.maxOfOrNull { it.id } ?: 0) + 1
+            projectName = json.optString("name", "Imported Project")
+            carColor = json.optString("carColor", "-4673106").toLong()
+            Toast.makeText(context, "Project loaded", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(context, "Load failed: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
+    val undoStack = remember { mutableStateListOf<List<Decal>>() }
+    val redoStack = remember { mutableStateListOf<List<Decal>>() }
+    var lastDecals by remember { mutableStateOf<List<Decal>?>(null) }
+    var applyingHistory by remember { mutableStateOf(false) }
+    LaunchedEffect(decals) {
+        val previous = lastDecals
+        if (applyingHistory) {
+            applyingHistory = false
+        } else if (previous != null && previous != decals) {
+            undoStack.add(previous)
+            if (undoStack.size > 30) undoStack.removeAt(0)
+            redoStack.clear()
+        }
+        lastDecals = decals
+    }
     val colors = listOf(0xFFFFFFFF, 0xFF00C783, 0xFFFFC247, 0xFFFF5555, 0xFF49A7FF, 0xFF171B19, 0xFFB78CFF)
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -131,8 +201,16 @@ private fun LiveryApp() {
                     Text("SA LIVERY MAKER", color = Emerald, fontSize = 19.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
                     Text("VEHICLE TEXTURE DESIGNER  •  REY XSA", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
                 }
-                Text(projectName, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
-                OutlinedButton(onClick = { showNameDialog = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("RENAME", fontSize = 10.sp) }
+                Text(projectName, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
+                OutlinedButton(onClick = { saveProjectLauncher.launch("${projectName.replace(Regex("[^A-Za-z0-9_-]"), "_")}.salivery.json") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text("SAVE", fontSize = 9.sp) }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(onClick = { loadProjectLauncher.launch(arrayOf("application/json", "text/json", "*/*")) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text("LOAD", fontSize = 9.sp) }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(onClick = { if (undoStack.isNotEmpty()) { redoStack.add(decals); applyingHistory = true; decals = undoStack.removeAt(undoStack.lastIndex) } }, enabled = undoStack.isNotEmpty(), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { Text("UNDO", fontSize = 9.sp) }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(onClick = { if (redoStack.isNotEmpty()) { undoStack.add(decals); applyingHistory = true; decals = redoStack.removeAt(redoStack.lastIndex) } }, enabled = redoStack.isNotEmpty(), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { Text("REDO", fontSize = 9.sp) }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(onClick = { showNameDialog = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text("RENAME", fontSize = 9.sp) }
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = { exportTexture(context, projectName, decals, importedImages) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                     Icon(Icons.Default.Save, null, Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("EXPORT PNG", fontSize = 10.sp)
@@ -283,7 +361,7 @@ private fun LiveryApp() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("SA LIVERY MAKER  •  v2.0.0", color = Muted, fontSize = 8.sp)
+                    Text("SA LIVERY MAKER  •  v3.0.0", color = Muted, fontSize = 8.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
