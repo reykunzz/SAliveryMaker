@@ -33,3 +33,4 @@ jobs:
         with:
           name: SA-Livery-Maker-debug
           path: SALiveryMaker/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

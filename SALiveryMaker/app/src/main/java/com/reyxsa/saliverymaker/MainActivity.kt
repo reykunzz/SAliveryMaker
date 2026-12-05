@@ -2,6 +2,7 @@ package com.reyxsa.saliverymaker
 
 import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -39,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -88,17 +91,33 @@ private fun LiveryApp() {
     var nextId by remember { mutableIntStateOf(3) }
     var carColor by remember { mutableLongStateOf(0xFFB8C5BE) }
     var selectedTab by remember { mutableStateOf("DESIGN") }
+    var editorMode by remember { mutableStateOf("TEXTURE") }
+    var importedImages by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     var rotation by remember { mutableFloatStateOf(-8f) }
     var projectName by remember { mutableStateOf("Untitled Livery") }
     var showNameDialog by remember { mutableStateOf(false) }
+    var showTextDialog by remember { mutableStateOf(false) }
+    var editedText by remember { mutableStateOf("") }
     val colors = listOf(0xFFFFFFFF, 0xFF00C783, 0xFFFFC247, 0xFFFF5555, 0xFF49A7FF, 0xFF171B19, 0xFFB78CFF)
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            decals = decals + Decal(nextId, "IMAGE: ${uri.lastPathSegment?.take(12) ?: "Imported"}", "image", .5f, .5f, 1f, 0xFFFFFFFF)
-            selected = nextId
-            nextId++
-            Toast.makeText(context, "Image reference added. PNG image compositing is planned for the next build.", Toast.LENGTH_LONG).show()
+            try {
+                val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bitmap != null) {
+                    val id = nextId
+                    decals = decals + Decal(id, "IMAGE ${id}", "image", .5f, .5f, 1f, 0xFFFFFFFF)
+                    importedImages = importedImages + (id to bitmap)
+                    selected = id
+                    nextId++
+                    editorMode = "TEXTURE"
+                    Toast.makeText(context, "Image imported to texture canvas", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Unable to read image", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Image import failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -115,7 +134,7 @@ private fun LiveryApp() {
                 Text(projectName, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
                 OutlinedButton(onClick = { showNameDialog = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("RENAME", fontSize = 10.sp) }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = { exportPreview(context, projectName, carColor, decals, rotation) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                Button(onClick = { exportTexture(context, projectName, decals, importedImages) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                     Icon(Icons.Default.Save, null, Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("EXPORT PNG", fontSize = 10.sp)
                 }
             }
@@ -129,6 +148,15 @@ private fun LiveryApp() {
                         decals = decals + Decal(nextId, "YOUR TEXT", "text", .5f, .5f, 1f, 0xFFFFFFFF)
                         selected = nextId; nextId++
                     }
+                    ToolButton("Edit Text", Icons.Default.TextFields) {
+                        val currentText = decals.find { it.id == selected && it.kind == "text" }
+                        if (currentText != null) {
+                            editedText = currentText.label
+                            showTextDialog = true
+                        } else {
+                            Toast.makeText(context, "Select a text layer first", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     ToolButton("Add Stripe", Icons.Default.Add) {
                         decals = decals + Decal(nextId, "RACING STRIPE", "stripe", .5f, .72f, 1f, 0xFF00C783)
                         selected = nextId; nextId++
@@ -136,36 +164,77 @@ private fun LiveryApp() {
                     ToolButton("Add Image", Icons.Default.Image) { imagePicker.launch("image/*") }
                     ToolButton("Delete", Icons.Default.Delete) {
                         decals = decals.filterNot { it.id == selected }
+                        importedImages[selected]?.recycle()
+                        importedImages = importedImages - selected
                         selected = decals.firstOrNull()?.id ?: -1
                     }
                     Spacer(Modifier.weight(1f))
                     Text("PROJECT", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("Canvas: 1024 × 512", color = Color.White, fontSize = 10.sp)
+                    Text("Texture: 1024 × 512", color = Color.White, fontSize = 10.sp)
                     Text("Export: PNG", color = Color.White, fontSize = 10.sp)
                 }
 
-                // Main preview
+                // Texture editor and vehicle preview
                 Column(Modifier.weight(1f).fillMaxHeight().background(Panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("LIVE VEHICLE PREVIEW", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text("DRAG TO ROTATE", color = Muted, fontSize = 9.sp)
+                        Text("WORKSPACE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        listOf("TEXTURE", "VEHICLE").forEach { mode ->
+                            Box(
+                                Modifier.padding(start = 5.dp)
+                                    .background(if (editorMode == mode) Emerald.copy(alpha = .2f) else Panel2, RoundedCornerShape(6.dp))
+                                    .clickable { editorMode = mode }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(mode, color = if (editorMode == mode) Emerald else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B100D), RoundedCornerShape(9.dp))) {
-                        Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+                    Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B100D), RoundedCornerShape(9.dp)).padding(8.dp)) {
+                        Canvas(Modifier.fillMaxSize().pointerInput(editorMode, selected) {
                             detectDragGestures { change, drag ->
                                 change.consume()
-                                rotation = (rotation + drag.x * .35f).coerceIn(-55f, 55f)
+                                if (editorMode == "VEHICLE") {
+                                    rotation = (rotation + drag.x * .35f).coerceIn(-55f, 55f)
+                                } else {
+                                    val dx = drag.x / size.width.coerceAtLeast(1).toFloat()
+                                    val dy = drag.y / size.height.coerceAtLeast(1).toFloat()
+                                    decals = decals.map { d ->
+                                        if (d.id == selected) d.copy(
+                                            x = (d.x + dx).coerceIn(0f, 1f),
+                                            y = (d.y + dy).coerceIn(0f, 1f)
+                                        ) else d
+                                    }
+                                }
                             }
                         }) {
-                            drawCarPreview(size.width, size.height, Color(carColor), decals, rotation, selected)
+                            if (editorMode == "TEXTURE") {
+                                drawTextureCanvas(decals, selected, importedImages)
+                            } else {
+                                drawCarPreview(size.width, size.height, Color(carColor), decals, rotation, selected)
+                            }
                         }
-                        Text("CONCEPT PREVIEW • NOT A REAL DFF MODEL", color = Muted, fontSize = 8.sp, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
+                        Text(
+                            if (editorMode == "TEXTURE") "TEXTURE CANVAS • 1024 × 512 • DRAG LAYERS TO MOVE"
+                            else "CONCEPT PREVIEW • NOT A REAL DFF MODEL",
+                            color = Muted, fontSize = 8.sp,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        Text("VIEW ANGLE", color = Muted, fontSize = 9.sp)
-                        Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -55f..55f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                        Text("${rotation.toInt()}°", color = Color.White, fontSize = 10.sp)
+                        if (editorMode == "TEXTURE") {
+                            Text("SELECTED LAYER", color = Muted, fontSize = 9.sp)
+                            Text(
+                                decals.find { it.id == selected }?.label ?: "NONE",
+                                color = Color.White, fontSize = 10.sp,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        } else {
+                            Text("VIEW ANGLE", color = Muted, fontSize = 9.sp)
+                            Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -55f..55f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                            Text("${rotation.toInt()}°", color = Color.White, fontSize = 10.sp)
+                        }
                     }
                 }
 
@@ -205,14 +274,20 @@ private fun LiveryApp() {
                             Text("SELECTED: ${current.label}", color = Muted, fontSize = 9.sp)
                             Text("SIZE", color = Muted, fontSize = 9.sp)
                             Slider(value = current.scale, onValueChange = { v -> decals = decals.map { if (it.id == selected) it.copy(scale = v) else it } }, valueRange = .5f..1.8f)
+                            Text("ROTATION", color = Muted, fontSize = 9.sp)
+                            Slider(
+                                value = current.rotation,
+                                onValueChange = { v -> decals = decals.map { if (it.id == selected) it.copy(rotation = v) else it } },
+                                valueRange = -180f..180f
+                            )
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("SA LIVERY MAKER  •  v1.0.0", color = Muted, fontSize = 8.sp)
+                    Text("SA LIVERY MAKER  •  v2.0.0", color = Muted, fontSize = 8.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("TIP: Pilih layer di panel kanan. Geser area preview untuk mengubah sudut tampilan.", color = Muted, fontSize = 9.sp)
+            Text("TIP: Pilih layer di panel kanan, lalu geser objek pada Texture Canvas. Export PNG menyimpan tekstur 1024 × 512.", color = Muted, fontSize = 9.sp)
         }
 
         if (showNameDialog) {
@@ -222,6 +297,20 @@ private fun LiveryApp() {
                 text = { OutlinedTextField(value = projectName, onValueChange = { projectName = it }, singleLine = true) },
                 confirmButton = { TextButton(onClick = { showNameDialog = false }) { Text("OK") } },
                 dismissButton = { TextButton(onClick = { showNameDialog = false }) { Text("CANCEL") } }
+            )
+        }
+        if (showTextDialog) {
+            AlertDialog(
+                onDismissRequest = { showTextDialog = false },
+                title = { Text("Edit layer text") },
+                text = { OutlinedTextField(value = editedText, onValueChange = { editedText = it }, singleLine = true) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        decals = decals.map { if (it.id == selected && it.kind == "text") it.copy(label = editedText) else it }
+                        showTextDialog = false
+                    }) { Text("SAVE") }
+                },
+                dismissButton = { TextButton(onClick = { showTextDialog = false }) { Text("CANCEL") } }
             )
         }
     }
@@ -304,6 +393,129 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCarPreview(w: F
     }
     // headlights
     drawCircle(Color(0xFFFFE6A1), carH*.035f, Offset(cx+carW*.46f, cy+carH*.03f))
+}
+
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTextureCanvas(
+    decals: List<Decal>,
+    selected: Int,
+    images: Map<Int, Bitmap>
+) {
+    drawRect(Color(0xFF202923))
+    val cell = size.width / 32f
+    for (x in 0..32) {
+        val px = x * cell
+        drawLine(Color(0xFF2B3830), Offset(px, 0f), Offset(px, size.height), 1f)
+    }
+    val rowCell = size.height / 16f
+    for (y in 0..16) {
+        val py = y * rowCell
+        drawLine(Color(0xFF2B3830), Offset(0f, py), Offset(size.width, py), 1f)
+    }
+    decals.forEach { decal ->
+        val x = decal.x * size.width
+        val y = decal.y * size.height
+        val paintColor = Color(decal.color)
+        rotate(decal.rotation, pivot = Offset(x, y)) {
+            when (decal.kind) {
+                "stripe" -> drawLine(
+                    paintColor,
+                    Offset(0f, y),
+                    Offset(size.width, y),
+                    (size.height * .025f * decal.scale).coerceAtLeast(2f)
+                )
+                "text" -> {
+                    val nativePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.argb(
+                            (paintColor.alpha * 255).toInt(),
+                            (paintColor.red * 255).toInt(),
+                            (paintColor.green * 255).toInt(),
+                            (paintColor.blue * 255).toInt()
+                        )
+                        textSize = (size.height * .12f * decal.scale).coerceAtLeast(12f)
+                        typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(decal.label, x, y, nativePaint)
+                }
+                "image" -> {
+                    val bitmap = images[decal.id]
+                    if (bitmap != null && !bitmap.isRecycled) {
+                        val targetW = size.width * .22f * decal.scale
+                        val targetH = targetW * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
+                        val dst = RectF(x - targetW / 2f, y - targetH / 2f, x + targetW / 2f, y + targetH / 2f)
+                        drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    } else {
+                        drawCircle(paintColor, size.height * .035f, Offset(x, y))
+                    }
+                }
+            }
+            if (decal.id == selected) {
+                drawCircle(Emerald, size.height * .025f, Offset(x, y), style = Stroke(width = 2f))
+            }
+        }
+    }
+}
+
+private fun exportTexture(
+    context: android.content.Context,
+    name: String,
+    decals: List<Decal>,
+    images: Map<Int, Bitmap>
+) {
+    try {
+        val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+        val canvas = NativeCanvas(bitmap)
+        canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        decals.forEach { decal ->
+            val x = decal.x * 1024f
+            val y = decal.y * 512f
+            canvas.save()
+            canvas.rotate(decal.rotation, x, y)
+            paint.color = android.graphics.Color.argb(
+                ((decal.color ushr 24) and 0xFF).toInt(),
+                ((decal.color ushr 16) and 0xFF).toInt(),
+                ((decal.color ushr 8) and 0xFF).toInt(),
+                (decal.color and 0xFF).toInt()
+            )
+            when (decal.kind) {
+                "stripe" -> {
+                    paint.strokeWidth = 13f * decal.scale
+                    canvas.drawLine(0f, y, 1024f, y, paint)
+                }
+                "text" -> {
+                    paint.textSize = 62f * decal.scale
+                    paint.typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(decal.label, x, y, paint)
+                }
+                "image" -> {
+                    val imported = images[decal.id]
+                    if (imported != null && !imported.isRecycled) {
+                        val targetW = 230f * decal.scale
+                        val targetH = targetW * imported.height.toFloat() / imported.width.coerceAtLeast(1)
+                        val dst = RectF(x - targetW / 2f, y - targetH / 2f, x + targetW / 2f, y + targetH / 2f)
+                        canvas.drawBitmap(imported, null, dst, paint)
+                    }
+                }
+            }
+            canvas.restore()
+        }
+        val resolver = context.contentResolver
+        val fileName = "${name.replace(Regex("[^A-Za-z0-9_-]"), "_")}_texture_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.png"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/SALiveryMaker")
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        Toast.makeText(context, if (uri != null) "Texture PNG saved: Pictures/SALiveryMaker" else "Export failed", Toast.LENGTH_LONG).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "Texture export error: ${e.message}", Toast.LENGTH_LONG).show()
+    }
 }
 
 private fun exportPreview(context: android.content.Context, name: String, carColor: Long, decals: List<Decal>, angle: Float) {
