@@ -451,7 +451,7 @@ private fun LiveryApp() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("SA LIVERY MAKER  •  v4.2.1", color = Muted, fontSize = 8.sp)
+                    Text("SA LIVERY MAKER  •  v4.2.2", color = Muted, fontSize = 8.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))

@@ -166,6 +166,7 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
             Matrix.setIdentityM(modelM, 0)
             Matrix.rotateM(modelM, 0, pitch, 1f, 0f, 0f)
             Matrix.rotateM(modelM, 0, yaw, 0f, 1f, 0f)
+            Matrix.rotateM(modelM, 0, -90f, 1f, 0f, 0f) // DFF is Z-up, the viewer is Y-up
             val s = 1f / model.radius
             Matrix.scaleM(modelM, 0, s, s, s)
             Matrix.translateM(modelM, 0, -model.centerX, -model.centerY, -model.centerZ)
@@ -306,7 +307,7 @@ class ModelGLView(context: Context) : GLSurfaceView(context) {
             uniform int uUseTex;
             uniform vec4 uColor;
             void main() {
-                vec4 base = (uUseTex == 1) ? texture2D(uTex, vUv) : uColor;
+                vec4 base = (uUseTex == 1) ? texture2D(uTex, fract(vUv)) : uColor;
                 if (base.a < 0.5) discard;
                 vec3 n = normalize(vNrm);
                 float diff = max(dot(n, normalize(vec3(0.35, 0.8, 0.5))), 0.0);

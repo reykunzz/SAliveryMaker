@@ -12,8 +12,8 @@ android {
         applicationId = "com.reyxsa.saliverymaker"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "4.2.1"
+        versionCode = 8
+        versionName = "4.2.2"
     }
 
     buildFeatures { compose = true }

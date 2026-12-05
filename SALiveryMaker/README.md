@@ -2,7 +2,7 @@
 
 Android landscape livery texture editor. Package: `com.reyxsa.saliverymaker`.
 
-Versi aplikasi: 4.2.1 (versionCode 7). Fase roadmap: V4 DFF/TXD Support.
+Versi aplikasi: 4.2.2 (versionCode 8). Fase roadmap: V4 DFF/TXD Support.
 
 ## Perubahan 4.2.0: Edit texture ke 3D
 - Edit Texture: pilih texture dari folder, lalu texture dibuka sebagai layer dasar di Texture Canvas (canvas tetap 1024 × 512).
