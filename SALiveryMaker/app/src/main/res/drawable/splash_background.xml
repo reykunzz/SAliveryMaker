@@ -1,6 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="#07130F" />
-    <item android:gravity="center">
-        <bitmap android:src="@drawable/salivery_logo" android:gravity="center" android:filter="true" />
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#07130F" />
+        </shape>
     </item>
 </layer-list>
