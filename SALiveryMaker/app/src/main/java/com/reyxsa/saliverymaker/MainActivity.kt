@@ -59,6 +59,7 @@ import androidx.compose.foundation.verticalScroll
 import com.reyxsa.saliverymaker.formats.DffTxd
 import kotlinx.coroutines.delay
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.compose.BackHandler
 import androidx.documentfile.provider.DocumentFile
 import com.reyxsa.saliverymaker.formats.DffModel
 import com.reyxsa.saliverymaker.formats.DffModelParser
@@ -122,6 +123,7 @@ private fun LiveryApp() {
     var folderChecked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showFolderDialog by remember { mutableStateOf(false) }
     val modelView = remember { ModelGLView(context).also { glViewRef = it } }
+    BackHandler(enabled = editorMode == "3D") { editorMode = "TEXTURE" }
     LaunchedEffect(dffModel) { modelView.setModel(dffModel) }
     LaunchedEffect(folderTextures) { modelView.setTextures(folderTextures) }
     val saveProjectLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -333,6 +335,11 @@ private fun LiveryApp() {
                         if (editorMode == "3D") {
                             AndroidView(factory = { modelView }, modifier = Modifier.fillMaxSize())
                             if (dffModel == null) Text("Import DFF lewat tombol IMPORT DFF", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.Center))
+                            OutlinedButton(
+                                onClick = { editorMode = "TEXTURE" },
+                                modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("← DESAIN", fontSize = 9.sp) }
                         } else Canvas(Modifier.fillMaxSize().pointerInput(editorMode, selected) {
                             detectDragGestures { change, drag ->
                                 change.consume()
